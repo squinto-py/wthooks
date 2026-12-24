@@ -1,0 +1,55 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 860 436" width="860" height="436" role="img" aria-labelledby="t d">
+<title id="t">The same commit in two worktrees</title>
+<desc id="d">A commit with a fake key is blocked in the main checkout, because the hook folder .husky/_ is there. In the new worktree the folder is missing, so the same commit passes with no message. wthooks doctor reports hooks-path-broken with the reason and the fix. After the fix, the commit is blocked there too.</desc>
+<style>
+svg{--bg:#e6eee3;--panel:#f6faf4;--ink:#1c2b22;--soft:#50665a;--rail:#8ba394;--ok:#17693f;--bad:#a92646}
+@media (prefers-color-scheme:dark){svg{--bg:#1b2c23;--panel:#12201a;--ink:#e6f0e6;--soft:#a5bbad;--rail:#5d7a69;--ok:#70d6a0;--bad:#ff93a9}}
+text{font:16px ui-sans-serif,system-ui,-apple-system,"Segoe UI",sans-serif;fill:var(--ink)}
+.b{font-weight:650}.s{font-size:15px;fill:var(--soft)}.m{font:14px ui-monospace,SFMono-Regular,Menlo,Consolas,monospace}
+.ok{fill:var(--ok)}.bad{fill:var(--bad)}
+.rail{stroke:var(--rail);stroke-width:4;stroke-linecap:round}.old{fill:var(--rail)}
+.hook{fill:none;stroke:var(--ok);stroke-width:6;stroke-linecap:round}
+.gone{stroke:var(--bad);stroke-width:3;stroke-dasharray:1 8}
+.key{fill:var(--ink)}
+.after{opacity:0}
+.key,.fade,.after{animation:14s linear infinite}
+.a{transform:translateX(487px);animation-name:a}.b1{transform:translateX(730px);animation-name:b1}.b2{transform:translateX(487px);animation-name:b2}
+.ra{animation-name:ra}.rb{animation-name:rb}.doc{animation-name:doc}.miss{animation-name:miss}.hk{animation-name:hk}.rc{animation-name:rc}
+@keyframes a{0%,3%{transform:translateX(245px)}14%,100%{transform:translateX(487px)}}
+@keyframes ra{0%,14%{opacity:0}16%,100%{opacity:1}}
+@keyframes b1{0%,20%{transform:translateX(245px);opacity:1}36%,62%{transform:translateX(730px);opacity:1}65%,100%{transform:translateX(730px);opacity:0}}
+@keyframes rb{0%,36%{opacity:0}38%,62%{opacity:1}65%,100%{opacity:0}}
+@keyframes doc{0%,43%{opacity:0}46%,100%{opacity:1}}
+@keyframes miss{0%,64%{opacity:1}67%,100%{opacity:0}}
+@keyframes hk{0%,64%{opacity:0}67%,100%{opacity:1}}
+@keyframes b2{0%,68%{transform:translateX(245px);opacity:0}70%{transform:translateX(245px);opacity:1}80%,100%{transform:translateX(487px);opacity:1}}
+@keyframes rc{0%,80%{opacity:0}82%,100%{opacity:1}}
+@media (prefers-reduced-motion:reduce){.key,.fade,.after{animation:none}}
+</style>
+<rect width="860" height="436" rx="14" fill="var(--bg)"/>
+
+<text class="b" x="28" y="76">Main checkout</text><text class="s" x="28" y="98">shop, branch main</text>
+<path class="rail" d="M232 82H830"/><circle class="old" cx="770" cy="82" r="8"/><circle class="old" cx="810" cy="82" r="8"/>
+<text class="s" x="790" y="114" text-anchor="middle">history</text><text class="s" x="790" y="234" text-anchor="middle">history</text>
+<path class="hook" d="M501 32V88a14 14 0 0 1-28 0"/>
+<text class="m" x="487" y="128" text-anchor="middle">.husky/_</text>
+<g class="fade ra"><text class="b ok" x="528" y="46">Blocked</text><text class="m" x="528" y="66">this commit adds a key</text></g>
+<g class="key a"><circle cy="82" r="11"/></g>
+
+<text class="b" x="28" y="196">New worktree</text><text class="s" x="28" y="218">shop-agent, branch agent</text>
+<path class="rail" d="M232 202H830"/><circle class="old" cx="770" cy="202" r="8"/><circle class="old" cx="810" cy="202" r="8"/>
+<g class="fade miss"><path class="hook gone" d="M501 152V208a14 14 0 0 1-28 0"/><text class="m bad" x="487" y="248" text-anchor="middle">.husky/_ is missing</text></g>
+<g class="after hk"><path class="hook" d="M501 152V208a14 14 0 0 1-28 0"/><text class="m" x="487" y="248" text-anchor="middle">.husky/_</text></g>
+<g class="fade rb"><text class="b bad" x="528" y="166">Passed</text><text class="s" x="528" y="186">and Git printed nothing</text></g>
+<g class="after rc"><text class="b ok" x="528" y="166">Blocked, after the fix</text><text class="m" x="528" y="186">this commit adds a key</text></g>
+<g class="key b1"><circle cy="202" r="11"/></g><g class="key after b2"><circle cy="202" r="11"/></g>
+
+<rect x="16" y="274" width="828" height="146" rx="8" fill="var(--panel)"/>
+<text class="m" x="36" y="302"><tspan class="s m">$</tspan> wthooks doctor</text>
+<g class="fade doc" style="white-space:pre">
+<text class="m" x="36" y="328"><tspan class="bad b">FAIL</tspan> hooks-path-broken: shop-agent</text>
+<text class="m" x="36" y="350"><tspan class="s m">why</tspan></text><text class="m" x="76" y="350">core.hooksPath is ".husky/_", and that folder does not exist.</text>
+<text class="m" x="76" y="370">Git skips it and prints no error.</text>
+<text class="m" x="36" y="398"><tspan class="s m">fix</tspan></text><text class="m ok" x="76" y="398">cd /tmp/demo/shop-agent &amp;&amp; npm install &amp;&amp; npx husky</text>
+</g>
+</svg>

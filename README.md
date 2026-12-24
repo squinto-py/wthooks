@@ -1,11 +1,24 @@
 # wthooks
 
-`wthooks doctor` finds the git worktrees whose hooks silently do not run, and says why.
+[![CI](https://github.com/squinto-py/wthooks/actions/workflows/ci.yml/badge.svg)](https://github.com/squinto-py/wthooks/actions/workflows/ci.yml)
 
-It checks every worktree of every repository you point it at. For each problem it names the file at fault and prints the command that fixes it, or says what to decide.
-It is read-only: it never changes a repository or a config file, and it never runs a hook.
+**Your pre-commit hook blocks a leaked key in one worktree and lets it through in the next. Git prints nothing.**
+`wthooks doctor` finds the worktrees whose hooks silently do not run, and says why.
 
-It is one Python file. It needs Python 3.9 or later and Git 2.26 or later, and has no other dependencies. It is tested with Git 2.39, 2.54 and 2.56.
+![The same commit in two worktrees. The hook blocks it in the main checkout. In the new worktree the hook folder is missing, so the commit passes. wthooks doctor names the cause and the fix.](docs/overview.svg)
+
+- **It checks everything at once.** It looks at every worktree of every repository you point it at.
+- **It says what to do.** For each problem it names the file at fault and prints the command that fixes it, or says what to decide.
+- **It is read-only.** It never changes a repository or a config file, and it never runs a hook.
+- **It is one Python file.** It needs Python 3.9 or later and Git 2.26 or later, and has no other dependencies. It is tested with Git 2.39, 2.54 and 2.56.
+
+## Quickstart
+
+```sh
+git clone https://github.com/squinto-py/wthooks
+cd wthooks
+./wthooks.py doctor ~/src     # every repository up to 3 folders below ~/src
+```
 
 ## The problem
 
@@ -51,6 +64,8 @@ Hooks do not run as set up in 1 of 2 worktrees (git 2.54)
 ```
 
 It takes a few seconds, uses a temporary folder and leaves nothing behind.
+
+To compare seven ways to set up a hook, open `docs/explorer.html` from your clone in a browser. For each one it shows where the commit passes, what the doctor says, and what the fix changes. It is one file and works offline.
 
 ## Install
 
@@ -140,6 +155,8 @@ Run the doctor again after a fix, because one problem can hide another.
 `tests/run.sh` runs the test suite offline, in temporary repositories. For most failures, a test makes a commit that should be blocked, sees it pass, runs the printed fix, and sees the commit blocked. It also checks that the fix changes nothing in the other worktrees.
 
 `tests/real_managers.sh` needs `husky`, `lefthook`, `prek` and `pre-commit` on your `PATH`.
+
+`docs/record.py` records the results in `docs/explorer.html` again. Run it after you change what the doctor prints.
 
 ## License
 

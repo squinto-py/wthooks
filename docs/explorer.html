@@ -1,0 +1,403 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="color-scheme" content="light dark">
+<meta name="description" content="Seven ways to set up a Git hook, and what happens to the same commit in two worktrees.">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; img-src data:">
+<link rel="icon" href="data:,">
+<title>wthooks explorer</title>
+<style>
+:root{--bg:#e6eee3;--panel:#f6faf4;--ink:#1c2b22;--soft:#50665a;--rail:#8ba394;--accent:#17693f;--ok:#17693f;--bad:#a92646}
+@media (prefers-color-scheme:dark){:root{--bg:#1b2c23;--panel:#12201a;--ink:#e6f0e6;--soft:#a5bbad;--rail:#5d7a69;--accent:#70d6a0;--ok:#70d6a0;--bad:#ff93a9}}
+.pick label{display:flex;gap:.6rem;align-items:baseline;padding:.42rem .6rem;margin-left:-.6rem;border-radius:6px}
+.pick label:has(:checked){background:var(--panel);font-weight:600}
+.lane{margin:0 0 1.3rem}
+.lane header{display:flex;flex-wrap:wrap;gap:0 .7rem;align-items:baseline}
+.track{position:relative;height:88px;margin:.1rem 0 0}
+.track::before{content:"";position:absolute;left:0;right:0;top:42px;height:4px;border-radius:2px;background:var(--rail)}
+.old{position:absolute;top:36px;width:16px;height:16px;border-radius:50%;background:var(--rail)}
+.key{position:absolute;top:33px;left:0;width:22px;height:22px;border-radius:50%;background:var(--ink);transform:translateX(-50%)}
+.track svg{position:absolute;left:55%;top:0;width:44px;height:74px;transform:translateX(-34px);overflow:visible}
+.track path{fill:none;stroke:var(--ok);stroke-width:6;stroke-linecap:round}
+.off path{stroke:var(--bad);stroke-width:3;stroke-dasharray:1 8}
+.verdict{min-height:3.1em;margin:0}.verdict b{color:var(--ok)}.off .verdict b{color:var(--bad)}
+.go{display:flex;flex-wrap:wrap;gap:.6rem;margin:0 0 1.6rem}
+.go button+button{background:none;color:var(--ink);box-shadow:inset 0 0 0 2px var(--ink)}
+.f{color:var(--bad);font-weight:650}.g{color:var(--ok);font-weight:650}.d{color:var(--soft)}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--ink);font:17px/1.5 ui-sans-serif,system-ui,-apple-system,"Segoe UI",sans-serif}
+main{max-width:1080px;margin:0 auto;padding:clamp(20px,4vw,48px) clamp(16px,4vw,40px)}
+h1{font-size:clamp(1.7rem,4.2vw,2.6rem);line-height:1.12;letter-spacing:-.02em;margin:0 0 .5rem;font-weight:680}
+h2{font-size:1.05rem;margin:0 0 .5rem}
+p{margin:0 0 1rem;max-width:66ch}
+code,pre{font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace}
+code{font-size:.92em}
+pre{font-size:.86rem;line-height:1.55;margin:0;padding:16px 18px;background:var(--panel);border-radius:8px;white-space:pre-wrap;overflow-wrap:anywhere}
+fieldset{border:0;margin:0 0 1.4rem;padding:0;min-width:0}legend{font-weight:650;padding:0;margin-bottom:.4rem}
+label{cursor:pointer}input{accent-color:var(--accent)}
+:focus-visible{outline:3px solid var(--accent);outline-offset:2px}
+button{font:inherit;font-weight:600;color:var(--bg);background:var(--ink);border:0;border-radius:6px;padding:.5rem .9rem;cursor:pointer}
+button:disabled{opacity:.45;cursor:default}
+.soft{color:var(--soft)}.note{font-size:.93rem;color:var(--soft);margin-top:1.8rem}
+.cols{display:grid;grid-template-columns:minmax(0,300px) minmax(0,1fr);gap:clamp(24px,4vw,52px);margin-top:1.8rem}
+@media (max-width:760px){.cols{grid-template-columns:minmax(0,1fr)}}
+@media (prefers-reduced-motion:reduce){*{transition:none!important;animation:none!important}}
+</style>
+</head>
+<body>
+<main>
+<h1>Which of your worktrees run your hooks?</h1>
+<p>One repository, two checkouts, one pre-commit hook that rejects fake keys. Pick how the hook is set up, and see where the same commit gets through.</p>
+<div class="cols">
+<form id="form"><fieldset class="pick"><legend>How the hook is set up</legend></fieldset></form>
+<section>
+<p id="about"></p>
+<div class="lane"><header><h2>Main checkout</h2><span class="soft">shop, branch main</span></header>
+<div class="track"><i class="old" style="left:90%"></i><i class="old" style="left:96%"></i><svg viewBox="0 0 44 74" aria-hidden="true"><path d="M34 3V50a13 13 0 0 1-26 0"/></svg><i class="key"></i></div><p class="verdict"></p></div>
+<div class="lane"><header><h2>New worktree</h2><span class="soft">shop-agent, branch agent</span></header>
+<div class="track"><i class="old" style="left:90%"></i><i class="old" style="left:96%"></i><svg viewBox="0 0 44 74" aria-hidden="true"><path d="M34 3V50a13 13 0 0 1-26 0"/></svg><i class="key"></i></div><p class="verdict"></p></div>
+<div class="go"><button type="button" id="commit">Commit the fake key</button><button type="button" id="fix"></button></div>
+<pre id="term" aria-live="polite"></pre>
+</section>
+</div>
+<p class="note">Every result here is real. <code>docs/record.py</code> made these repositories with Git 2.54, tried the commits, ran the doctor, and ran the fix that it printed. Only the Husky install is a stand-in, which creates the same files and the same setting as <code>npx husky</code>.</p>
+</main>
+<!-- docs/record.py writes this block. -->
+<script type="application/json" id="data">
+[
+ {
+  "title": "Husky 9",
+  "about": "Husky points core.hooksPath at .husky/_, a folder that Git ignores. A new worktree doesn't have it.",
+  "fixes": [
+   "cd /tmp/demo/shop-agent && npm install && npx husky"
+  ],
+  "before": {
+   "commits": {
+    "shop": {
+     "blocked": true,
+     "says": "pre-commit: this commit adds a key"
+    },
+    "shop-agent": {
+     "blocked": false,
+     "says": ""
+    }
+   },
+   "states": [
+    "ok",
+    "fail"
+   ],
+   "doctor": "/tmp/demo/shop  (2 worktrees)\n  OK       shop        main   runs pre-commit\n  FAIL     shop-agent  agent  runs no hooks\n\n  FAIL hooks-path-broken: shop-agent\n    why  core.hooksPath is \".husky/_\", and that folder does not exist. Git skips it and prints no error.\n    at   /tmp/demo/shop/.git/config (local)\n    fix  cd /tmp/demo/shop-agent && npm install && npx husky\n\nHooks do not run as set up in 1 of 2 worktrees (git 2.54)"
+  },
+  "after": {
+   "commits": {
+    "shop": {
+     "blocked": true,
+     "says": "pre-commit: this commit adds a key"
+    },
+    "shop-agent": {
+     "blocked": true,
+     "says": "pre-commit: this commit adds a key"
+    }
+   },
+   "states": [
+    "ok",
+    "ok"
+   ],
+   "doctor": "/tmp/demo/shop  (2 worktrees)\n  OK       shop        main   runs pre-commit\n  OK       shop-agent  agent  runs pre-commit\n\nHooks do not run as set up in 0 of 2 worktrees (git 2.54)"
+  }
+ },
+ {
+  "title": "Committed hooks folder",
+  "about": "core.hooksPath is .githooks. The agent branch is older than that folder.",
+  "fixes": [
+   "git -C /tmp/demo/shop-agent checkout main -- .githooks"
+  ],
+  "before": {
+   "commits": {
+    "shop": {
+     "blocked": true,
+     "says": "pre-commit: this commit adds a key"
+    },
+    "shop-agent": {
+     "blocked": false,
+     "says": ""
+    }
+   },
+   "states": [
+    "ok",
+    "fail"
+   ],
+   "doctor": "/tmp/demo/shop  (2 worktrees)\n  OK       shop        main   runs pre-commit\n  FAIL     shop-agent  agent  runs no hooks\n\n  FAIL hooks-path-broken: shop-agent\n    why  core.hooksPath is \".githooks\", and that folder does not exist. Git skips it and prints no error.\n    at   /tmp/demo/shop/.git/config (local)\n    fix  git -C /tmp/demo/shop-agent checkout main -- .githooks\n\nHooks do not run as set up in 1 of 2 worktrees (git 2.54)"
+  },
+  "after": {
+   "commits": {
+    "shop": {
+     "blocked": true,
+     "says": "pre-commit: this commit adds a key"
+    },
+    "shop-agent": {
+     "blocked": true,
+     "says": "pre-commit: this commit adds a key"
+    }
+   },
+   "states": [
+    "ok",
+    "ok"
+   ],
+   "doctor": "/tmp/demo/shop  (2 worktrees)\n  OK       shop        main   runs pre-commit\n  OK       shop-agent  agent  runs pre-commit\n\nHooks do not run as set up in 0 of 2 worktrees (git 2.54)"
+  }
+ },
+ {
+  "title": "Hook in the wrong Git folder",
+  "about": "A script used git rev-parse --git-dir and put the hook in the worktree's private Git folder.",
+  "fixes": [
+   "mkdir -p /tmp/demo/shop/.git/hooks && mv /tmp/demo/shop/.git/worktrees/shop-agent/hooks/pre-commit /tmp/demo/shop/.git/hooks/pre-commit"
+  ],
+  "before": {
+   "commits": {
+    "shop": {
+     "blocked": false,
+     "says": ""
+    },
+    "shop-agent": {
+     "blocked": false,
+     "says": ""
+    }
+   },
+   "states": [
+    "none",
+    "fail"
+   ],
+   "doctor": "/tmp/demo/shop  (2 worktrees)\n  NONE     shop        main   runs no hooks\n  FAIL     shop-agent  agent  runs no hooks\n\n  FAIL hook-in-worktree-git-dir: shop-agent\n    why  A pre-commit hook is in this worktree's private Git folder. Git never looks there.\n    at   /tmp/demo/shop/.git/worktrees/shop-agent/hooks/pre-commit\n    fix  mkdir -p /tmp/demo/shop/.git/hooks && mv /tmp/demo/shop/.git/worktrees/shop-agent/hooks/pre-commit /tmp/demo/shop/.git/hooks/pre-commit\n\nHooks do not run as set up in 1 of 2 worktrees (git 2.54)"
+  },
+  "after": {
+   "commits": {
+    "shop": {
+     "blocked": true,
+     "says": "pre-commit: this commit adds a key"
+    },
+    "shop-agent": {
+     "blocked": true,
+     "says": "pre-commit: this commit adds a key"
+    }
+   },
+   "states": [
+    "ok",
+    "ok"
+   ],
+   "doctor": "/tmp/demo/shop  (2 worktrees)\n  OK       shop        main   runs pre-commit\n  OK       shop-agent  agent  runs pre-commit\n\nHooks do not run as set up in 0 of 2 worktrees (git 2.54)"
+  }
+ },
+ {
+  "title": "Global core.hooksPath",
+  "about": "Your own ~/.gitconfig sets a hooks folder, and it hides the hook of the repository.",
+  "fixes": [
+   "git config --file /tmp/demo/shop/.git/config hook.repository-hooks-pre-commit.command /tmp/demo/shop/.git/hooks/pre-commit && git config --file /tmp/demo/shop/.git/config hook.repository-hooks-pre-commit.event pre-commit"
+  ],
+  "before": {
+   "commits": {
+    "shop": {
+     "blocked": false,
+     "says": ""
+    },
+    "shop-agent": {
+     "blocked": false,
+     "says": ""
+    }
+   },
+   "states": [
+    "fail",
+    "fail"
+   ],
+   "doctor": "/tmp/demo/shop  (2 worktrees)\n  FAIL     shop        main   runs commit-msg\n  FAIL     shop-agent  agent  runs commit-msg\n\n  FAIL hook-shadowed: shop, shop-agent\n    why  This repository has a pre-commit hook in /tmp/demo/shop/.git/hooks. Git ignores that folder, because core.hooksPath is /tmp/demo/home/githooks, which has no pre-commit hook.\n    at   /tmp/demo/home/.gitconfig (global)\n    fix  git config --file /tmp/demo/shop/.git/config hook.repository-hooks-pre-commit.command /tmp/demo/shop/.git/hooks/pre-commit && git config --file /tmp/demo/shop/.git/config hook.repository-hooks-pre-commit.event pre-commit\n\nHooks do not run as set up in 2 of 2 worktrees (git 2.54)"
+  },
+  "after": {
+   "commits": {
+    "shop": {
+     "blocked": true,
+     "says": "pre-commit: this commit adds a key"
+    },
+    "shop-agent": {
+     "blocked": true,
+     "says": "pre-commit: this commit adds a key"
+    }
+   },
+   "states": [
+    "ok",
+    "ok"
+   ],
+   "doctor": "/tmp/demo/shop  (2 worktrees)\n  OK       shop        main   runs pre-commit, commit-msg\n  OK       shop-agent  agent  runs pre-commit, commit-msg\n\nHooks do not run as set up in 0 of 2 worktrees (git 2.54)"
+  }
+ },
+ {
+  "title": "Hook without the executable bit",
+  "about": "The hook is in .git/hooks, but nobody ran chmod +x.",
+  "fixes": [
+   "chmod +x /tmp/demo/shop/.git/hooks/pre-commit"
+  ],
+  "before": {
+   "commits": {
+    "shop": {
+     "blocked": false,
+     "says": "hint: The '.git/hooks/pre-commit' hook was ignored because it's not set as executable.\nhint: You can disable this warning with `git config set advice.ignoredHook false`."
+    },
+    "shop-agent": {
+     "blocked": false,
+     "says": "hint: The '/tmp/demo/shop/.git/hooks/pre-commit' hook was ignored because it's not set as executable.\nhint: You can disable this warning with `git config set advice.ignoredHook false`."
+    }
+   },
+   "states": [
+    "fail",
+    "fail"
+   ],
+   "doctor": "/tmp/demo/shop  (2 worktrees)\n  FAIL     shop        main   runs no hooks\n  FAIL     shop-agent  agent  runs no hooks\n\n  FAIL hook-not-executable: shop, shop-agent\n    why  The pre-commit hook is not executable, so Git skips it.\n    at   /tmp/demo/shop/.git/hooks/pre-commit\n    fix  chmod +x /tmp/demo/shop/.git/hooks/pre-commit\n\nHooks do not run as set up in 2 of 2 worktrees (git 2.54)"
+  },
+  "after": {
+   "commits": {
+    "shop": {
+     "blocked": true,
+     "says": "pre-commit: this commit adds a key"
+    },
+    "shop-agent": {
+     "blocked": true,
+     "says": "pre-commit: this commit adds a key"
+    }
+   },
+   "states": [
+    "ok",
+    "ok"
+   ],
+   "doctor": "/tmp/demo/shop  (2 worktrees)\n  OK       shop        main   runs pre-commit\n  OK       shop-agent  agent  runs pre-commit\n\nHooks do not run as set up in 0 of 2 worktrees (git 2.54)"
+  }
+ },
+ {
+  "title": "Misspelled event in config",
+  "about": "hook.keys.event says precommit. Git knows only pre-commit.",
+  "fixes": [
+   "git config --file /tmp/demo/shop/.git/config --replace-all hook.keys.event pre-commit '^precommit$'"
+  ],
+  "before": {
+   "commits": {
+    "shop": {
+     "blocked": false,
+     "says": ""
+    },
+    "shop-agent": {
+     "blocked": false,
+     "says": ""
+    }
+   },
+   "states": [
+    "fail",
+    "fail"
+   ],
+   "doctor": "/tmp/demo/shop  (2 worktrees)\n  FAIL     shop        main   runs no hooks\n  FAIL     shop-agent  agent  runs no hooks\n\n  FAIL config-hook-unknown-event: shop, shop-agent\n    why  hook.keys.event is \"precommit\". Git ignores it, because the event is called \"pre-commit\".\n    at   /tmp/demo/shop/.git/config (local)\n    fix  git config --file /tmp/demo/shop/.git/config --replace-all hook.keys.event pre-commit '^precommit$'\n\nHooks do not run as set up in 2 of 2 worktrees (git 2.54)"
+  },
+  "after": {
+   "commits": {
+    "shop": {
+     "blocked": true,
+     "says": "pre-commit: this commit adds a key"
+    },
+    "shop-agent": {
+     "blocked": true,
+     "says": "pre-commit: this commit adds a key"
+    }
+   },
+   "states": [
+    "ok",
+    "ok"
+   ],
+   "doctor": "/tmp/demo/shop  (2 worktrees)\n  OK       shop        main   runs pre-commit\n  OK       shop-agent  agent  runs pre-commit\n\nHooks do not run as set up in 0 of 2 worktrees (git 2.54)"
+  }
+ },
+ {
+  "title": "Script in .git/hooks",
+  "about": "The classic setup. All worktrees share this folder, so the hook runs in all of them.",
+  "fixes": [],
+  "before": {
+   "commits": {
+    "shop": {
+     "blocked": true,
+     "says": "pre-commit: this commit adds a key"
+    },
+    "shop-agent": {
+     "blocked": true,
+     "says": "pre-commit: this commit adds a key"
+    }
+   },
+   "states": [
+    "ok",
+    "ok"
+   ],
+   "doctor": "/tmp/demo/shop  (2 worktrees)\n  OK       shop        main   runs pre-commit\n  OK       shop-agent  agent  runs pre-commit\n\nHooks do not run as set up in 0 of 2 worktrees (git 2.54)"
+  },
+  "after": null
+ }
+]
+</script>
+<script>
+const setups = JSON.parse(document.getElementById("data").textContent)
+const $ = s => document.querySelector(s)
+const lanes = [...document.querySelectorAll(".lane")]
+const still = matchMedia("(prefers-reduced-motion: reduce)")
+let setup = setups[0], fixed = false
+
+setups.forEach((s, i) => {
+  const label = document.createElement("label"), input = document.createElement("input")
+  Object.assign(input, {type: "radio", name: "setup", value: i, checked: i === 0})
+  label.append(input, s.title)
+  $(".pick").append(label)
+})
+
+function term(text) {
+  $("#term").replaceChildren()
+  const line = (text, name) => {
+    const span = document.createElement("span")
+    span.textContent = text
+    if (name) span.className = name
+    $("#term").append(span)
+  }
+  line("$ wthooks doctor\n", "d")
+  for (const row of text.split("\n")) {
+    const [, lead, word, rest] = row.match(/^( +)(FAIL|OK|NONE|why|at|fix)( .*)$/) || [null, "", "", row]
+    line(lead)
+    line(word, word === "FAIL" ? "f" : word === "OK" ? "g" : "d")
+    line(rest + "\n", word === "fix" ? "g" : "")
+  }
+}
+
+function show() {
+  const now = fixed ? setup.after : setup.before
+  $("#about").textContent = setup.about
+  $("#fix").textContent = !setup.after ? "Nothing to fix" : fixed ? "Undo the fix" : "Run the printed fix"
+  $("#fix").disabled = !setup.after
+  Object.values(now.commits).forEach((commit, i) => {
+    const lane = lanes[i], key = lane.querySelector(".key"), verdict = lane.querySelector(".verdict")
+    lane.classList.toggle("off", !commit.blocked)
+    const bold = document.createElement("b")
+    bold.textContent = commit.blocked ? "Blocked. " : "Passed. "
+    const says = document.createElement(commit.says ? "code" : "span")
+    says.textContent = commit.says.split("\n")[0] || "Git printed nothing."
+    verdict.replaceChildren(bold, says)
+    const end = commit.blocked ? "calc(55% - 13px)" : "86%"
+    key.getAnimations().forEach(a => a.cancel())
+    key.style.left = end
+    if (!still.matches) {
+      const slow = {duration: commit.blocked ? 700 : 1100, delay: i * 250, easing: "ease-in", fill: "backwards"}
+      key.animate({left: ["2%", end]}, slow)
+      verdict.animate({opacity: [0, 0, 1]}, {duration: slow.duration + slow.delay + 150})
+    }
+  })
+  term(now.doctor)
+}
+
+$("#form").addEventListener("change", e => { setup = setups[e.target.value]; fixed = false; show() })
+$("#commit").addEventListener("click", show)
+$("#fix").addEventListener("click", () => { fixed = !fixed; show() })
+show()
+</script>
+</body>
+</html>
