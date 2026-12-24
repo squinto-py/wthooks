@@ -554,7 +554,7 @@ class ConfigHooks(RepoCase):
 
     def git_refuses_to_commit(self):
         commit = ["git", "commit", "--allow-empty", "-m", "x"]
-        done = subprocess.run(commit, cwd=self.repo, env=self.env, capture_output=True, text=True)
+        done = subprocess.run(commit, cwd=self.repo, env=self.env, capture_output=True, text=True, check=False)
         return done.returncode != 0
 
     def test_runs_in_every_worktree(self):

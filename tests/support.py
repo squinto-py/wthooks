@@ -99,7 +99,7 @@ class RepoCase(unittest.TestCase):
     def git(self, cwd, *args, **env):
         done = subprocess.run(
             ["git", "-C", str(cwd), *args],
-            env={**self.env, **env}, capture_output=True, encoding="utf-8", errors="surrogateescape",
+            env={**self.env, **env}, capture_output=True, encoding="utf-8", errors="surrogateescape", check=False,
         )
         self.assertEqual(done.returncode, 0, f"git {args}: {done.stderr}")
         return done.stdout.strip()
@@ -130,7 +130,7 @@ class RepoCase(unittest.TestCase):
     # observing
 
     def shell(self, cwd, command):
-        done = subprocess.run(command, shell=True, cwd=cwd, env=self.env, capture_output=True, text=True)
+        done = subprocess.run(command, shell=True, cwd=cwd, env=self.env, capture_output=True, text=True, check=False)
         self.assertEqual(done.returncode, 0, f"{command}\n{done.stdout}{done.stderr}")
         return done.stdout
 
@@ -140,7 +140,7 @@ class RepoCase(unittest.TestCase):
         self.git(tree, "add", "leak.txt")
         head = self.git(tree, "rev-parse", "HEAD")
         done = subprocess.run(
-            ["git", "-C", str(tree), "commit", "-m", "leak"], env=self.env, capture_output=True, text=True
+            ["git", "-C", str(tree), "commit", "-m", "leak"], env=self.env, capture_output=True, text=True, check=False
         )
         if done.returncode == 0:
             self.git(tree, "reset", "-q", "--soft", head)
@@ -152,14 +152,14 @@ class RepoCase(unittest.TestCase):
         """The ground truth for a bare repository: push to it."""
         done = subprocess.run(
             ["git", "-C", str(self.repo), "push", "-q", str(bare), f"HEAD:refs/heads/push-{next(self.count)}"],
-            env=self.env, capture_output=True, text=True,
+            env=self.env, capture_output=True, text=True, check=False,
         )
         return done.returncode != 0
 
     def run_doctor(self, *args, cwd=None, **env):
         return subprocess.run(
             [sys.executable, str(ROOT / "wthooks.py"), "doctor", *map(str, args)],
-            cwd=cwd or self.repo, env={**self.env, **env}, capture_output=True, text=True,
+            cwd=cwd or self.repo, env={**self.env, **env}, capture_output=True, text=True, check=False,
         )
 
     def doctor(self, *args, **options):

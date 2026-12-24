@@ -165,7 +165,7 @@ if __name__ == "__main__":
         sys.exit("record: needs git")
     data = json.dumps([record(*s) for s in SETUPS], indent=1).replace("</", "<\\/")
     page = PAGE.read_text()
-    new, count = re.subn(r'(<script type="application/json" id="data">\n).*?(\n</script>)', lambda m: m[1] + data + m[2], page, flags=re.S)
+    new, count = re.subn(r'(<script type="application/json" id="data">\n).*?(\n</script>)', lambda m: m[1] + data + m[2], page, flags=re.DOTALL)
     if count != 1:
         sys.exit(f"record: no data block in {PAGE}")
     PAGE.write_text(new)

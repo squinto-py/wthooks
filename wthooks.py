@@ -22,22 +22,19 @@ from dataclasses import dataclass, field
 __version__ = "0.1.0"
 
 # githooks(5), minus the p4 hooks and fsmonitor-watchman, which core.fsmonitor names directly.
-EVENTS = (
-    "pre-commit pre-merge-commit prepare-commit-msg commit-msg post-commit "
-    "applypatch-msg pre-applypatch post-applypatch pre-rebase post-rewrite "
-    "post-checkout post-merge pre-push pre-auto-gc post-index-change "
-    "reference-transaction sendemail-validate push-to-checkout "
-    "pre-receive update proc-receive post-receive post-update"
-).split()
+EVENTS = [
+    "pre-commit", "pre-merge-commit", "prepare-commit-msg", "commit-msg", "post-commit",
+    "applypatch-msg", "pre-applypatch", "post-applypatch", "pre-rebase", "post-rewrite",
+    "post-checkout", "post-merge", "pre-push", "pre-auto-gc", "post-index-change",
+    "reference-transaction", "sendemail-validate", "push-to-checkout",
+    "pre-receive", "update", "proc-receive", "post-receive", "post-update",
+]
 
 # What Git runs in a bare repository when somebody pushes to it.
-BARE_EVENTS = "reference-transaction pre-receive update proc-receive post-receive post-update".split()
+BARE_EVENTS = ["reference-transaction", "pre-receive", "update", "proc-receive", "post-receive", "post-update"]
 
 # An inherited GIT_DIR (set inside every hook) would point each query at the wrong repo.
-REPO_ENV = (
-    "GIT_DIR GIT_WORK_TREE GIT_COMMON_DIR GIT_INDEX_FILE GIT_PREFIX "
-    "GIT_OBJECT_DIRECTORY GIT_NAMESPACE GIT_CONFIG"
-).split()
+REPO_ENV = ["GIT_DIR", "GIT_WORK_TREE", "GIT_COMMON_DIR", "GIT_INDEX_FILE", "GIT_PREFIX", "GIT_OBJECT_DIRECTORY", "GIT_NAMESPACE", "GIT_CONFIG"]
 
 FAIL, WARN = "fail", "warn"
 
@@ -116,7 +113,7 @@ def git(cwd: str, *args: str) -> str:
     # Git runs the command in core.fsmonitor when it reads the index. `git config` would list the override.
     options = [] if args[0] == "config" else ["-c", "core.fsmonitor=false"]
     done = subprocess.run(
-        ["git", "-C", cwd, *options, *args], env=env, capture_output=True
+        ["git", "-C", cwd, *options, *args], env=env, capture_output=True, check=False
     )
     # Not text mode, which would turn a carriage return in a path into a line break.
     out, err = (raw.decode("utf-8", "surrogateescape") for raw in (done.stdout, done.stderr))
@@ -302,15 +299,15 @@ def lefthook_events(path: str) -> list[str]:
         except ValueError:  # it has comments, so this also finds names further down
             keys = re.findall(r'"([a-z-]+)"\s*:', text)
     elif path.endswith("toml"):
-        keys = re.findall(r'^\s*\[+\s*"?([a-z-]+)', text, re.M)
+        keys = re.findall(r'^\s*\[+\s*"?([a-z-]+)', text, re.MULTILINE)
     else:
-        keys = re.findall(r"""^["']?([a-z-]+)["']?\s*:""", text, re.M)
+        keys = re.findall(r"""^["']?([a-z-]+)["']?\s*:""", text, re.MULTILINE)
     return [e for e in EVENTS if e in keys]
 
 
 def pre_commit_events(path: str) -> list[str]:
     text = re.sub(r"#.*", "", read_text(path))
-    found = re.search(r"^default_install_hook_types\s*[:=]\s*(\[[^\]]*\]|(?:\s*-[^\n]*)+)", text, re.M)
+    found = re.search(r"^default_install_hook_types\s*[:=]\s*(\[[^\]]*\]|(?:\s*-[^\n]*)+)", text, re.MULTILINE)
     names = re.findall(r"[a-z]+(?:-[a-z]+)+", found[1]) if found else []
     return [e for e in EVENTS if e in names] or ["pre-commit"]
 
@@ -573,7 +570,7 @@ class Examiner:
             return " && ".join(([unset] if included else []) + [here, husky.install])
         relative = value and not os.path.isabs(value) and not value.startswith("~")
         if relative:
-            folder = (value[:-2] if value.endswith("/_") else value).rstrip("/")
+            folder = (value.removesuffix("/_")).rstrip("/")
             holders = (x for x in self.siblings if os.path.isdir(os.path.join(x.top, folder)))
             donor = next((x for x in holders if is_committed(x.top, x.tree.ref, folder)), None)
             if donor:
@@ -789,7 +786,7 @@ class Examiner:
                     )
 
 
-@functools.lru_cache(maxsize=None)
+@functools.cache
 def is_committed(top: str, ref: str, folder: str) -> bool:
     try:
         return bool(ref and git(top, "ls-tree", "-d", ref, "--", folder))
@@ -938,7 +935,7 @@ def doctor(paths: list[str], depth: int, as_json: bool) -> int:
     if as_json:
         report = {
             "wthooks": __version__,
-            "git": "%d.%d" % version,
+            "git": "{}.{}".format(*version),
             "summary": count,
             "repos": [dataclasses.asdict(r) for r in repos.values()],
             "errors": errors,

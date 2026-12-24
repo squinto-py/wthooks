@@ -179,7 +179,7 @@ class Command(RepoCase):
         read, write = os.pipe()
         os.close(read)
         command = [sys.executable, str(ROOT / "wthooks.py"), "doctor"]
-        done = subprocess.run(command, cwd=self.repo, env=self.env, stdout=write, stderr=subprocess.PIPE, text=True)
+        done = subprocess.run(command, cwd=self.repo, env=self.env, stdout=write, stderr=subprocess.PIPE, text=True, check=False)
         os.close(write)
         self.assertEqual((done.returncode, done.stderr), (141, ""))
 
@@ -202,7 +202,7 @@ class Command(RepoCase):
         runs = self.tree(self.repo)["runs"]
         for event in ("pre-commit", "commit-msg", "pre-push", "post-merge", "pre-rebase"):
             done = subprocess.run(
-                ["git", "hook", "list", event], cwd=self.repo, env=self.env, capture_output=True, text=True
+                ["git", "hook", "list", event], cwd=self.repo, env=self.env, capture_output=True, text=True, check=False
             )
             listed = [line for line in done.stdout.splitlines() if not line.startswith("disabled")]
             self.assertEqual(len(runs.get(event, [])), len(listed), event)
