@@ -1,0 +1,62 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        python-version: ["3.9", "3.11", "3.14"]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ matrix.python-version }}
+      - name: Install the newest Git
+        run: |
+          sudo add-apt-repository -y ppa:git-core/ppa
+          sudo apt-get install -y git
+      - run: tests/run.sh
+      - run: examples/demo.sh
+      - name: Check the packaged command
+        run: |
+          pip install .
+          cd /tmp && wthooks --version
+
+  old-git:
+    # Debian 12 has Git 2.39, which ignores hooks that are defined in config.
+    runs-on: ubuntu-latest
+    container: python:3.9-bookworm
+    steps:
+      - uses: actions/checkout@v4
+      - run: tests/run.sh
+      - run: examples/demo.sh
+
+  real-managers:
+    # The only job that needs the network: the same checks against the real tools.
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install the newest Git
+        run: |
+          sudo add-apt-repository -y ppa:git-core/ppa
+          sudo apt-get install -y git
+      - run: npm install -g husky@9 lefthook@2
+      - run: pipx install prek && pipx install pre-commit
+      - run: tests/real_managers.sh
+
+  gitleaks:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - run: docker run --rm -v "$PWD:/repo:ro" ghcr.io/gitleaks/gitleaks:v8.30.1 git /repo --redact --verbose

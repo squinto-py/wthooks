@@ -1,0 +1,26 @@
+[build-system]
+requires = ["setuptools>=77"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "wthooks"
+description = "Read-only doctor that finds git worktrees whose hooks silently do not run. Stdlib only."
+readme = "README.md"
+requires-python = ">=3.9"
+license = "MIT"
+license-files = ["LICENSE"]
+dynamic = ["version"]
+dependencies = []
+classifiers = [
+  "Operating System :: POSIX :: Linux",
+  "Programming Language :: Python :: 3",
+]
+
+[project.scripts]
+wthooks = "wthooks:main"
+
+[tool.setuptools]
+py-modules = ["wthooks"]
+
+[tool.setuptools.dynamic]
+version = { attr = "wthooks.__version__" }
