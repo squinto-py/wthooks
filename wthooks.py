@@ -297,7 +297,8 @@ def lefthook_events(path: str) -> list[str]:
     text = read_text(path)
     if path.endswith(("json", "jsonc")):
         try:
-            keys = list(json.loads(text))
+            data = json.loads(text)
+            keys = list(data) if isinstance(data, dict) else []
         except ValueError:  # it has comments, so this also finds names further down
             keys = re.findall(r'"([a-z-]+)"\s*:', text)
     elif path.endswith("toml"):
@@ -349,6 +350,10 @@ def config_command(setting: Setting, *args: str) -> str:
     if setting.in_file:
         return command("git", "config", "--file", setting.origin, *args)
     return f"stop setting {setting.key} on the command line or in GIT_CONFIG_* variables"
+
+
+def valueless(hook: ConfigHook) -> list[Setting]:
+    return [s for s in hook.settings if s.value is None and s.key.endswith((".command", ".event"))]
 
 
 def section_command(hook: ConfigHook, *args: str) -> str:
@@ -419,7 +424,7 @@ class Examiner:
     def check_config_hooks(self) -> None:
         switched_off = set()
         for hook in self.config_hooks.values():
-            if not hook.events and not hook.command:
+            if not hook.events and not hook.command and not valueless(hook):
                 continue  # hook.<event>.enabled or hook.<event>.jobs
             for event in self.check_config_hook(hook):
                 switch = self.config_hooks.get(event)
@@ -458,11 +463,11 @@ class Examiner:
             if fatal:
                 return []
         # Git also stops at an entry that a later one replaces.
-        valueless = [s for s in hook.settings if s.value is None and s.key.endswith((".command", ".event"))]
+        empty = valueless(hook)
         no_command = hook.events and not hook.disabled and not (hook.command and hook.command.value)
-        if valueless or no_command:
-            at = valueless[0] if valueless else hook.command or any_event
-            missing = at.key if valueless else f"hook.{name}.command"
+        if empty or no_command:
+            at = empty[0] if empty else hook.command or any_event
+            missing = at.key if empty else f"hook.{name}.command"
             complete = hook.command and hook.command.value and any(hook.events)  # without this entry
             twins = [s for s in hook.settings if s.value and (s.origin, s.key) == (at.origin, at.key)]
             if complete and not twins:
@@ -527,7 +532,7 @@ class Examiner:
         for overridden in self.overridden_paths:
             files.update(hook_files(self.folder_of(overridden)))
         for sibling in self.sharing_siblings():
-            files.update(sibling.files)
+            files = {**sibling.files, **files}
         waiting = {e for m in self.managers for e in m.events} | set(files)
         lost = [e for e in self.events if e in waiting and e not in self.tree.runs]
         fixes = [self.fix_hooks_path(setting, value)]

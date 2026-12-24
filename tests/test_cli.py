@@ -103,7 +103,9 @@ class Command(RepoCase):
         self.new_repo("node_modules/ignored")
         self.assertEqual([r["path"] for r in self.doctor(self.dir)["repos"]], [str(self.repo), str(other)])
         self.assertEqual(len(self.doctor(self.dir, "--depth", 1)["repos"]), 1)
-        self.assertEqual(self.run_doctor(self.dir, "--depth", -1).returncode, 2)
+        negative = self.run_doctor(self.dir, "--depth", -1)
+        self.assertEqual(negative.returncode, 2)
+        self.assertIn("must not be negative", negative.stderr)
 
     def test_looks_inside_a_repository_only_from_a_subfolder(self):
         """A home folder under Git must not hide the projects in it."""
