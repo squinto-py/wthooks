@@ -1,0 +1,42 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="color-scheme" content="light dark">
+<meta name="description" content="Find the Git worktrees whose hooks silently don&#x27;t run.">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; img-src 'self' data:">
+<link rel="icon" href="data:,">
+<title>wthooks</title>
+<style>
+:root{--bg:#e6eee3;--panel:#f6faf4;--ink:#1c2b22;--soft:#50665a;--accent:#17693f;}
+@media (prefers-color-scheme:dark){:root{--bg:#1b2c23;--panel:#12201a;--ink:#e6f0e6;--soft:#a5bbad;--accent:#70d6a0;}}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--ink);font:17px/1.5 ui-sans-serif,system-ui,-apple-system,"Segoe UI",sans-serif}
+main{max-width:860px;margin:0 auto;padding:clamp(20px,5vw,56px) clamp(16px,4vw,40px)}
+h1{font-size:clamp(1.7rem,4.2vw,2.6rem);line-height:1.12;letter-spacing:-.02em;margin:0 0 .6rem;font-weight:680}
+.name{color:var(--soft);font-weight:650;margin:0 0 .4rem}
+p{margin:0 0 1.2rem;max-width:66ch}
+code,pre{font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace}
+code{font-size:.92em}
+pre{font-size:.86rem;line-height:1.55;margin:0;padding:16px 18px;background:var(--panel);border-radius:8px;white-space:pre-wrap;overflow-wrap:anywhere}
+img{display:block;width:100%;height:auto;margin:1.6rem 0}
+a{color:var(--accent)}
+.go{display:flex;flex-wrap:wrap;gap:.8rem 1.4rem;align-items:center}
+.go a:first-child{color:var(--bg);background:var(--ink);border-radius:6px;padding:.5rem .9rem;font-weight:600;text-decoration:none}
+:focus-visible{outline:3px solid var(--accent);outline-offset:2px}
+</style>
+</head>
+<body>
+<main>
+<p class="name">wthooks</p>
+<h1>Find the Git worktrees whose hooks silently don't run</h1>
+<p><code>wthooks doctor</code> looks at every worktree of every repository you point it at. It names the setting at fault and prints the fix. It never changes anything.</p>
+<p class="go"><a href="explorer.html">Compare seven hook setups</a> <a href="https://github.com/squinto-py/wthooks">Source and README</a></p>
+<img src="overview.svg" alt="The same commit in two worktrees. The hook blocks it in the main checkout. In the new worktree the hook folder is missing, so the commit passes. wthooks doctor names the cause and the fix.">
+<pre>git clone https://github.com/squinto-py/wthooks
+cd wthooks
+./wthooks.py doctor ~/src     # every repository up to 3 folders below ~/src</pre>
+</main>
+</body>
+</html>
