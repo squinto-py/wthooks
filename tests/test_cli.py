@@ -1,10 +1,14 @@
 """The command: what it finds, what it returns, and that it changes nothing."""
+import contextlib
+import io
 import os
 import subprocess
+import sys
 import unittest
 from pathlib import Path
 
-from tests.support import GIT, HOOK, RepoCase
+import wthooks
+from tests.support import GIT, HOOK, ROOT, RepoCase
 
 
 def snapshot(folder):
@@ -99,6 +103,13 @@ class Command(RepoCase):
         self.new_repo("node_modules/ignored")
         self.assertEqual([r["path"] for r in self.doctor(self.dir)["repos"]], [str(self.repo), str(other)])
         self.assertEqual(len(self.doctor(self.dir, "--depth", 1)["repos"]), 1)
+        self.assertEqual(self.run_doctor(self.dir, "--depth", -1).returncode, 2)
+
+    def test_looks_inside_a_repository_only_from_a_subfolder(self):
+        """A home folder under Git must not hide the projects in it."""
+        inner = self.new_repo("app/src/inner")
+        self.assertEqual([r["path"] for r in self.doctor(self.repo)["repos"]], [str(self.repo)])
+        self.assertEqual([r["path"] for r in self.doctor(self.repo / "src")["repos"]], [str(self.repo), str(inner)])
 
     def test_from_a_linked_worktree_or_a_subfolder(self):
         tree = self.broken_repo()
@@ -135,9 +146,11 @@ class Command(RepoCase):
         self.git(self.dir, "clone", "-q", "--bare", str(self.repo), str(bare))
         self.write(self.dir / "hub/.git", "gitdir: ./.bare\n")
         tree = self.worktree("hub/one", repo=bare)
+        self.write(bare / "hooks/pre-commit", HOOK, 0o755)
         self.git(bare, "config", "core.hooksPath", ".husky/_")
         report = self.doctor(self.dir / "hub")
-        self.assertEqual([t["path"] for t in report["repos"][0]["worktrees"]], [str(tree)])
+        states = [(t["path"], t["state"]) for t in report["repos"][0]["worktrees"]]
+        self.assertEqual(states, [(str(bare), "none"), (str(tree), "fail")])
         self.assertEqual(report["status"], 1)
 
     def test_path_that_is_not_utf8_or_has_spaces(self):
@@ -149,6 +162,29 @@ class Command(RepoCase):
         self.write(self.repo / ".git/hooks/pre-commit", HOOK)
         self.assertIn("odd ", self.run_doctor().stdout)
         self.assertEqual(self.tree(tree)["state"], "fail")
+
+    def test_path_with_control_characters(self):
+        # Before Git 2.36, `git worktree list` can't tell a line break in a path from the end of the path.
+        for name in ("carriage\rreturn", *(["line\nbreak"] if GIT >= (2, 36) else [])):
+            with self.subTest(name):
+                repo = self.new_repo(name)
+                self.write(repo / ".git/hooks/pre-commit", HOOK)
+                report = self.doctor(cwd=repo)
+                self.assertEqual([(t["path"], t["state"]) for t in report["repos"][0]["worktrees"]], [(str(repo), "fail")])
+
+    def test_reader_that_closes_the_pipe(self):
+        self.broken_repo()
+        read, write = os.pipe()
+        os.close(read)
+        command = [sys.executable, str(ROOT / "wthooks.py"), "doctor"]
+        done = subprocess.run(command, cwd=self.repo, env=self.env, stdout=write, stderr=subprocess.PIPE, text=True)
+        os.close(write)
+        self.assertEqual((done.returncode, done.stderr), (141, ""))
+
+    def test_main_with_another_stdout(self):
+        with contextlib.redirect_stdout(io.StringIO()) as out:
+            self.assertEqual(wthooks.main(["doctor", str(self.repo)]), 0)
+        self.assertIn(str(self.repo), out.getvalue())
 
     @unittest.skipUnless(GIT >= (2, 54), "needs `git hook list` with config hooks (Git 2.54)")
     def test_agrees_with_git_hook_list(self):

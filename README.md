@@ -10,7 +10,7 @@
 - **It checks everything at once.** It looks at every worktree of every repository you point it at.
 - **It says what to do.** For each problem it names the file at fault and prints the command that fixes it, or says what to decide.
 - **It is read-only.** It never changes a repository or a config file, and it never runs a hook.
-- **It is one Python file.** It needs Python 3.9 or later and Git 2.26 or later, and has no other dependencies. It is tested with Git 2.39, 2.54 and 2.56.
+- **It is one Python file.** It needs Python 3.9 or later and Git 2.26 or later, and has no other dependencies. It is tested with Git 2.34, 2.39, 2.54 and 2.56.
 
 ## Quickstart
 
@@ -69,10 +69,10 @@ To compare seven ways to set up a hook, open `docs/explorer.html` from your clon
 
 ## Install
 
-From a clone of this repository, use [pipx](https://pipx.pypa.io):
+Use [pipx](https://pipx.pypa.io):
 
 ```sh
-pipx install .
+pipx install git+https://github.com/squinto-py/wthooks
 ```
 
 You can also run `./wthooks.py` from the clone without installing it.
@@ -87,7 +87,7 @@ wthooks doctor a b --json     # several places, as JSON
 
 | Option | Meaning |
 | --- | --- |
-| `--depth N` | How many folders deep to look for repositories. The default is 3 |
+| `--depth N` | How many folders deep to look for repositories. The default is 3, and 0 looks only at the path itself |
 | `--json` | Print the report as JSON |
 
 | Exit status | Meaning |
@@ -95,8 +95,11 @@ wthooks doctor a b --json     # several places, as JSON
 | 0 | No failures. There may be warnings |
 | 1 | At least one worktree has a failure |
 | 2 | Something could not be checked, such as a path that is not a repository |
+| 130, 141 | Interrupted, or the reader closed the pipe, as `head` does |
 
-The search doesn't look inside a repository for more repositories. To check a submodule, give its path.
+The search doesn't look inside a repository that it finds. To check a submodule, give its path. If you start in a subfolder of a repository, the search does go on below that subfolder, so a home folder under Git doesn't hide your projects.
+
+A bare repository is listed as one more worktree, with the branch `(bare)`. For it, only the hooks that a push starts count, such as `pre-receive` and `update`.
 
 ## Why not the usual ways
 
@@ -118,7 +121,7 @@ A **failure** means that a hook is set up and Git will not run it, or that Git s
 
 | Code | Meaning | Level |
 | --- | --- | --- |
-| `hooks-path-broken` | `core.hooksPath` is empty, or its folder doesn't exist in this worktree | Failure. Warning if no hook is lost |
+| `hooks-path-broken` | `core.hooksPath` is empty, or its folder doesn't exist in this worktree | Failure. Warning if no hook is lost, for example with `/dev/null` in a repository that has no hooks |
 | `hooks-path-in-linked-worktree` | `core.hooksPath` points into another linked worktree, so hooks stop when that worktree is removed | Warning |
 | `hook-not-executable` | The hook file has no executable bit | Failure |
 | `hook-link-broken` | The hook is a link to a file that doesn't exist | Failure |
@@ -145,6 +148,7 @@ Run the doctor again after a fix, because one problem can hide another.
 - It finds a manager's hooks by reading its config with simple patterns, not a full YAML or TOML parser. It doesn't follow Lefthook's `extends` and `remotes`.
 - It can't tell whether a custom hook calls another hook, so it warns and leaves that to you.
 - It reads the text of a hook to see which manager or script it starts, and can miss an indirect call.
+- It expects Husky 9. For older versions, the printed `npx husky` doesn't install the hooks.
 - With `git init --separate-git-dir`, run it from the main checkout. Git doesn't record that place, so from a linked worktree the main checkout is skipped.
 - With a bare repository there is no main checkout, so `differs-from-main` isn't checked.
 - It doesn't check fsmonitor or Perforce hooks.

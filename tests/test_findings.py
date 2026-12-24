@@ -120,6 +120,13 @@ class HooksPath(RepoCase):
                 finding = self.only_finding(self.repo, "hooks-path-broken")
                 self.assert_fix_works(self.repo, finding)
 
+    def test_hooks_turned_off_on_purpose_are_a_warning(self):
+        for value in ("/dev/null", "", "/nonexistent"):
+            with self.subTest(value=value):
+                self.git(self.repo, "config", "core.hooksPath", value)
+                self.only_finding(self.repo, "hooks-path-broken", "warn")
+                self.assertEqual(self.run_doctor().returncode, 0)
+
     def test_per_worktree_setting_names_that_worktrees_file(self):
         self.write(self.repo / ".git/hooks/pre-commit", HOOK, 0o755)
         tree = self.worktree()
@@ -175,6 +182,7 @@ class HooksPath(RepoCase):
 
     def test_setting_from_the_environment_has_no_file_to_fix(self):
         env = {"GIT_CONFIG_COUNT": "1", "GIT_CONFIG_KEY_0": "core.hooksPath", "GIT_CONFIG_VALUE_0": "/dev/null"}
+        self.write(self.repo / ".git/hooks/pre-commit", HOOK, 0o755)
         finding = self.only_finding(self.repo, "hooks-path-broken", **env)
         self.assertEqual(finding["where"], "command line")
         self.assertIn("GIT_CONFIG_*", finding["fix"][0])
@@ -217,6 +225,21 @@ class HookFiles(RepoCase):
         finding = self.only_finding(self.repo, "hook-not-executable")
         self.assert_fix_works(self.repo, finding)
         self.assertTrue(self.git(self.repo, "ls-files", "--stage", ".githooks").startswith("100755"))
+
+    def test_committed_in_a_folder_whose_name_starts_with_a_dash(self):
+        self.write(self.repo / "-hooks/pre-commit", HOOK)
+        self.save(self.repo)
+        self.git(self.repo, "config", "core.hooksPath", "-hooks")
+        self.shell(self.dir, self.only_finding(self.repo, "hook-not-executable")["fix"][0])
+        self.assertTrue(self.git(self.repo, "ls-files", "--stage", "--", "-hooks").startswith("100755"))
+
+    def test_private_git_folder_that_hooks_path_names(self):
+        tree = self.worktree()
+        folder = self.repo / ".git/worktrees/agent-1/hooks"
+        self.write(folder / "pre-commit", HOOK, 0o755)
+        self.git(self.repo, "config", "core.hooksPath", str(folder))
+        self.assertTrue(self.commit_is_blocked(tree))
+        self.assertEqual(self.tree(tree)["findings"], [])
 
     def test_hook_in_the_private_git_folder_of_a_worktree(self):
         tree = self.worktree()
@@ -370,6 +393,17 @@ class Managers(RepoCase):
         self.husky()
         self.assertEqual(list(self.tree(self.repo)["runs"]), ["pre-commit"])
 
+    def test_husky_shims_without_a_user_hook_need_no_executable_bit(self):
+        self.husky()
+        (self.repo / ".husky/_/commit-msg").chmod(0o644)
+        self.assertEqual(self.tree(self.repo)["findings"], [])
+        (self.repo / ".husky/_/pre-commit").chmod(0o644)  # this one has a user hook
+        self.assert_fix_works(self.repo, self.only_finding(self.repo, "hook-not-executable"))
+
+    def test_lefthook_command_named_after_an_event(self):
+        self.write(self.repo / ".lefthook.json", '{"pre-commit": {"commands": {"update": {"run": "true"}}}}')
+        self.assertEqual(self.only_finding(self.repo, "lefthook-shim-missing")["events"], ["pre-commit"])
+
     def test_lefthook_never_installed(self):
         for name, text in {
             "lefthook.yml": "# x\npre-commit:\n  commands: {}\ncolors: false\n",
@@ -481,6 +515,7 @@ class Managers(RepoCase):
         for text in (
             "default_install_hook_types: [pre-commit,\n  commit-msg]\nrepos: []\n",
             "default_install_hook_types:\n- pre-commit\n- commit-msg\nrepos: []\n",
+            "default_install_hook_types: # these\n- pre-commit\n#- pre-push\n- commit-msg\nrepos: []\n",
         ):
             with self.subTest(text=text):
                 self.write(self.repo / ".pre-commit-config.yaml", text)
@@ -569,6 +604,27 @@ class ConfigHooks(RepoCase):
                 self.shell(self.dir, finding["fix"][0])
                 self.assertFalse(self.git_refuses_to_commit())
 
+    def test_entry_without_a_value_stops_git_even_if_a_later_one_replaces_it(self):
+        for variable, value in (("command", CHECK), ("event", "pre-commit")):
+            with self.subTest(variable):
+                self.write(self.dir / "home/extra", f'[hook "keys"]\n\t{variable}\n')
+                self.git(self.repo, "config", "--global", "include.path", "~/extra")
+                self.hook()
+                self.assertTrue(self.git_refuses_to_commit())
+                finding = self.only_finding(self.repo, "config-hook-fatal")
+                self.assertIn("home/extra", finding["where"])
+                self.shell(self.dir, finding["fix"][0])
+                self.assertTrue(self.commit_is_blocked(self.repo), "the fix must keep the hook")
+                self.assertFalse(self.git_refuses_to_commit())
+                self.git(self.repo, "config", "--remove-section", "hook.keys")
+
+    def test_fix_is_advice_when_a_part_comes_from_the_environment(self):
+        self.git(self.repo, "config", "hook.keys.event", "pre-commit")
+        env = {"GIT_CONFIG_COUNT": "1", "GIT_CONFIG_KEY_0": "hook.keys.command", "GIT_CONFIG_VALUE_0": ""}
+        fix = self.only_finding(self.repo, "config-hook-fatal", **env)["fix"][0]
+        self.assertTrue(fix.startswith("stop setting hook.keys.command "), fix)
+        self.assertNotIn("&&", fix)
+
     def test_named_after_an_event(self):
         self.hook("pre-push", "pre-push", "true")
         fatal = GIT >= (2, 55)
@@ -626,6 +682,54 @@ class ConfigHooksOnOldGit(RepoCase):
         self.git(self.repo, "config", "hook.keys.command", CHECK)
         self.assertFalse(self.commit_is_blocked(self.repo))
         self.only_finding(self.repo, "config-hook-ignored")
+
+
+class Bare(RepoCase):
+    REJECT = "#!/bin/sh\nexit 1\n"
+
+    def setUp(self):
+        super().setUp()
+        self.bare = self.dir / "hub.git"
+        self.git(self.dir, "clone", "-q", "--bare", str(self.repo), str(self.bare))
+
+    def assert_push_fix_works(self, finding):
+        self.assertFalse(self.push_is_blocked(self.bare), "the fixture is not broken")
+        self.shell(self.dir, finding["fix"][0])
+        self.assertTrue(self.push_is_blocked(self.bare), finding["fix"])
+        self.assertEqual(self.tree(self.bare, cwd=self.bare)["state"], "ok")
+
+    def test_its_own_hook_runs(self):
+        self.write(self.bare / "hooks/pre-receive", self.REJECT, 0o755)
+        self.assertTrue(self.push_is_blocked(self.bare))
+        tree = self.tree(self.bare, cwd=self.bare)
+        self.assertEqual((tree["state"], tree["branch"], list(tree["runs"])), ("ok", "(bare)", ["pre-receive"]))
+
+    def test_its_own_hook_is_not_executable(self):
+        self.write(self.bare / "hooks/pre-receive", self.REJECT)
+        self.assertEqual(self.run_doctor(self.bare).returncode, 1)
+        self.assert_push_fix_works(self.only_finding(self.bare, "hook-not-executable", cwd=self.bare))
+
+    @CONFIG_HOOKS
+    def test_a_global_path_hides_its_hook(self):
+        self.write(self.dir / "home/hooks/pre-commit", HOOK, 0o755)
+        self.git(self.repo, "config", "--global", "core.hooksPath", "~/hooks")
+        self.write(self.bare / "hooks/pre-receive", self.REJECT, 0o755)
+        self.assert_push_fix_works(self.only_finding(self.bare, "hook-shadowed", cwd=self.bare))
+
+    def test_the_path_that_its_worktrees_use_hides_its_hook(self):
+        self.write(self.repo / ".githooks/pre-commit", HOOK, 0o755)
+        self.save(self.repo)
+        self.git(self.repo, "push", "-q", str(self.bare), "HEAD:main")
+        tree = self.worktree("hub-tree", "main", repo=self.bare)
+        self.git(self.bare, "config", "core.hooksPath", ".githooks")
+        self.assertEqual(self.tree(self.bare, cwd=self.bare)["findings"], [])
+        self.write(self.bare / "hooks/pre-receive", self.REJECT, 0o755)
+        self.assert_push_fix_works(self.only_finding(self.bare, "hooks-path-broken", cwd=self.bare))
+        self.assertTrue(self.commit_is_blocked(tree), "the fix must keep the hooks of the worktrees")
+
+    def test_hooks_for_commits_do_not_matter(self):
+        self.write(self.bare / "hooks/pre-commit", HOOK)
+        self.assertEqual(self.tree(self.bare, cwd=self.bare)["state"], "none")
 
 
 class DiffersFromMain(RepoCase):

@@ -16,6 +16,9 @@ classifiers = [
   "Programming Language :: Python :: 3",
 ]
 
+[project.urls]
+Repository = "https://github.com/squinto-py/wthooks"
+
 [project.scripts]
 wthooks = "wthooks:main"
 

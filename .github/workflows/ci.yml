@@ -11,13 +11,14 @@ permissions:
 jobs:
   test:
     runs-on: ubuntu-24.04
+    timeout-minutes: 15
     strategy:
       fail-fast: false
       matrix:
         python-version: ["3.9", "3.11", "3.14"]
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
         with:
           python-version: ${{ matrix.python-version }}
       - name: Install the newest Git
@@ -31,32 +32,63 @@ jobs:
           pip install .
           cd /tmp && wthooks --version
 
+  lint:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+      - run: shellcheck tests/*.sh examples/*.sh
+      - run: pipx run ruff check .
+
   old-git:
     # Debian 12 has Git 2.39, which ignores hooks that are defined in config.
+    # Ubuntu 22.04 has Git 2.34, which can't separate worktrees with NUL.
     runs-on: ubuntu-latest
-    container: python:3.9-bookworm
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        image: ["python:3.9-bookworm", "ubuntu:22.04"]
+    container: ${{ matrix.image }}
     steps:
-      - uses: actions/checkout@v4
+      - run: command -v git && command -v python3 || { apt-get update && apt-get install -y git python3; }
+      - uses: actions/checkout@v7
       - run: tests/run.sh
       - run: examples/demo.sh
+
+  git-2-54:
+    # The first Git with config hooks. Git 2.55 changed how it treats some of them.
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+      - name: Build Git 2.54
+        run: |
+          curl -fsSL https://www.kernel.org/pub/software/scm/git/git-2.54.0.tar.gz | tar -xz -C "$RUNNER_TEMP"
+          make -s -C "$RUNNER_TEMP/git-2.54.0" -j"$(nproc)" prefix="$HOME/git" NO_CURL=1 NO_EXPAT=1 NO_GETTEXT=1 NO_OPENSSL=1 NO_PERL=1 NO_PYTHON=1 NO_TCLTK=1 NO_RUST=1 install
+          echo "$HOME/git/bin" >> "$GITHUB_PATH"
+      - run: git version | grep -F 2.54.0
+      - run: tests/run.sh
 
   real-managers:
     # The only job that needs the network: the same checks against the real tools.
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - name: Install the newest Git
         run: |
           sudo add-apt-repository -y ppa:git-core/ppa
           sudo apt-get install -y git
       - run: npm install -g husky@9 lefthook@2
-      - run: pipx install prek && pipx install pre-commit
+      - run: pipx install 'prek<1' && pipx install 'pre-commit<5'
       - run: tests/real_managers.sh
 
   gitleaks:
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           fetch-depth: 0
       - run: docker run --rm -v "$PWD:/repo:ro" ghcr.io/gitleaks/gitleaks:v8.30.1 git /repo --redact --verbose

@@ -30,6 +30,9 @@ EVENTS = (
     "pre-receive update proc-receive post-receive post-update"
 ).split()
 
+# What Git runs in a bare repository when somebody pushes to it.
+BARE_EVENTS = "reference-transaction pre-receive update proc-receive post-receive post-update".split()
+
 # An inherited GIT_DIR (set inside every hook) would point each query at the wrong repo.
 REPO_ENV = (
     "GIT_DIR GIT_WORK_TREE GIT_COMMON_DIR GIT_INDEX_FILE GIT_PREFIX "
@@ -86,12 +89,16 @@ class Finding:
 @dataclass
 class Worktree:
     path: str
-    branch: str
+    branch: str  # "(bare)" for a bare repository, which has hooks but no checkout
     ref: str  # what to name in a git command: the branch, or the commit of a detached HEAD
     state: str = "none"  # ok, warn, fail, none (no hooks configured), skipped, error
     note: str = ""
     runs: dict[str, list[str]] = field(default_factory=dict)  # event -> what git starts
     findings: list[Finding] = field(default_factory=list)
+
+    @property
+    def bare(self) -> bool:
+        return self.branch == "(bare)"
 
 
 @dataclass
@@ -109,11 +116,21 @@ def git(cwd: str, *args: str) -> str:
     # Git runs the command in core.fsmonitor when it reads the index. `git config` would list the override.
     options = [] if args[0] == "config" else ["-c", "core.fsmonitor=false"]
     done = subprocess.run(
-        ["git", "-C", cwd, *options, *args], env=env, capture_output=True, encoding="utf-8", errors="surrogateescape"
+        ["git", "-C", cwd, *options, *args], env=env, capture_output=True
     )
+    # Not text mode, which would turn a carriage return in a path into a line break.
+    out, err = (raw.decode("utf-8", "surrogateescape") for raw in (done.stdout, done.stderr))
     if done.returncode:
-        raise GitError(done.stderr.strip() or f"git {args[0]} exited with status {done.returncode}")
-    return done.stdout
+        raise GitError(err.strip() or f"git {args[0]} exited with status {done.returncode}")
+    return out
+
+
+def rev_parse(cwd: str, *queries: tuple[str, ...]) -> list[str]:
+    """One path for each query."""
+    lines = git(cwd, "rev-parse", *(word for query in queries for word in query)).removesuffix("\n").split("\n")
+    if len(lines) == len(queries):
+        return lines
+    return [git(cwd, "rev-parse", *query).removesuffix("\n") for query in queries]  # a path has a line break
 
 
 def git_version() -> tuple[int, int]:
@@ -138,7 +155,7 @@ def read_settings(top: str) -> list[Setting]:
 
 
 def list_worktrees(path: str, version: tuple[int, int]) -> tuple[list[Worktree], bool]:
-    """Every worktree, the main one first, and whether there is a main one. A bare repository has none."""
+    """Every worktree, the main one first, and whether there is a main one. A bare repository comes first instead."""
     nul = version >= (2, 36)
     out = git(path, "worktree", "list", "--porcelain", *(["-z"] if nul else []))
     end = "\0" if nul else "\n"
@@ -147,6 +164,7 @@ def list_worktrees(path: str, version: tuple[int, int]) -> tuple[list[Worktree],
         info = dict(line.partition(" ")[::2] for line in block.split(end) if line)
         if "bare" in info:
             has_main = False
+            trees.append(Worktree(rev_parse(info["worktree"], ("--absolute-git-dir",))[0], "(bare)", ""))
         elif "worktree" in info:
             branch = info.get("branch", "").replace("refs/heads/", "", 1)
             trees.append(Worktree(info["worktree"], branch or "(detached)", branch or info.get("HEAD", "")))
@@ -166,13 +184,13 @@ def main_checkout(listed: str, path: str) -> str | None:
     inside = os.path.join(listed, ".git")
     folder = inside if os.path.isdir(inside) else listed
     try:
-        return os.path.normpath(os.path.join(folder, git(folder, "config", "--get", "core.worktree").rstrip("\n")))
+        return os.path.normpath(os.path.join(folder, git(folder, "config", "--get", "core.worktree").removesuffix("\n")))
     except GitError:
         pass  # not set
     if os.path.exists(inside):
         return listed
     try:  # git init --separate-git-dir: only the checkout knows both places
-        top, git_dir = git(path, "rev-parse", "--show-toplevel", "--absolute-git-dir").split("\n")[:2]
+        top, git_dir = rev_parse(path, ("--show-toplevel",), ("--absolute-git-dir",))
     except GitError:
         return None
     return top if os.path.realpath(git_dir) == os.path.realpath(listed) else None
@@ -278,7 +296,10 @@ def husky_install(top: str, folder: str) -> str:
 def lefthook_events(path: str) -> list[str]:
     text = read_text(path)
     if path.endswith(("json", "jsonc")):
-        keys = re.findall(r'"([a-z-]+)"\s*:', text)
+        try:
+            keys = list(json.loads(text))
+        except ValueError:  # it has comments, so this also finds names further down
+            keys = re.findall(r'"([a-z-]+)"\s*:', text)
     elif path.endswith("toml"):
         keys = re.findall(r'^\s*\[+\s*"?([a-z-]+)', text, re.M)
     else:
@@ -287,7 +308,7 @@ def lefthook_events(path: str) -> list[str]:
 
 
 def pre_commit_events(path: str) -> list[str]:
-    text = read_text(path)
+    text = re.sub(r"#.*", "", read_text(path))
     found = re.search(r"^default_install_hook_types\s*[:=]\s*(\[[^\]]*\]|(?:\s*-[^\n]*)+)", text, re.M)
     names = re.findall(r"[a-z]+(?:-[a-z]+)+", found[1]) if found else []
     return [e for e in EVENTS if e in names] or ["pre-commit"]
@@ -332,6 +353,9 @@ def config_command(setting: Setting, *args: str) -> str:
 
 def section_command(hook: ConfigHook, *args: str) -> str:
     """The same edit in every file that holds a part of this hook."""
+    loose = next((s for s in hook.settings if not s.in_file), None)
+    if loose:
+        return config_command(loose)  # advice, which cannot be part of a command
     first_in_file = {s.origin: s for s in hook.settings}
     return " && ".join(config_command(s, *args) for s in first_in_file.values())
 
@@ -353,10 +377,9 @@ class Examiner:
         self.tree, self.top, self.version = tree, tree.path, version
         self.siblings: list[Examiner] = []  # the other worktrees, the main one first
         self.is_main = False
-        lines = git(self.top, "rev-parse", "--git-dir", "--git-common-dir", "--git-path", "hooks").split("\n")
-        self.git_dir, self.common_dir, self.hooks_dir = (
-            os.path.normpath(os.path.join(self.top, line)) for line in lines[:3]
-        )
+        self.events = BARE_EVENTS if tree.bare else EVENTS
+        found = rev_parse(self.top, ("--git-dir",), ("--git-common-dir",), ("--git-path", "hooks"))
+        self.git_dir, self.common_dir, self.hooks_dir = (os.path.normpath(os.path.join(self.top, p)) for p in found)
         self.shared_hooks = os.path.join(self.common_dir, "hooks")
         self.shared_config = os.path.join(self.common_dir, "config")
         self.settings = read_settings(self.top)
@@ -365,10 +388,13 @@ class Examiner:
         self.overridden_paths = paths[:-1]
         value = (self.hooks_path.value or "") if self.hooks_path else ""
         self.broken = self.hooks_path is not None and (not value or not os.path.isdir(self.hooks_dir))
-        self.files = {} if self.broken else hook_files(self.hooks_dir)
-        self.managers = find_managers(self.top, value)
+        self.files = {} if self.broken else self.hook_files(self.hooks_dir)
+        self.managers = [] if tree.bare else find_managers(self.top, value)
         self.config_hooks = read_config_hooks(self.settings)
         self.explained: set[str] = set()  # events that a finding already accounts for
+
+    def hook_files(self, folder: str) -> dict[str, str]:
+        return {event: path for event, path in hook_files(folder).items() if event in self.events}
 
     def add(self, code: str, level: str, why: str, where: str, fix: list[str], events: list[str] | None = None) -> None:
         events = events or []
@@ -412,7 +438,7 @@ class Examiner:
         """Reports what is wrong with one config hook. Returns the events that it runs for."""
         name = hook.name
         any_event = next(iter(hook.events.values()), None)
-        known = [e for e in hook.events if e in EVENTS]
+        known = [e for e in hook.events if e in self.events]
         if self.version < (2, 54):
             if known:
                 self.add(
@@ -431,18 +457,25 @@ class Examiner:
             )
             if fatal:
                 return []
-        valueless = [s for s in (hook.command, hook.events.get("")) if s and s.value is None]
+        # Git also stops at an entry that a later one replaces.
+        valueless = [s for s in hook.settings if s.value is None and s.key.endswith((".command", ".event"))]
         no_command = hook.events and not hook.disabled and not (hook.command and hook.command.value)
         if valueless or no_command:
             at = valueless[0] if valueless else hook.command or any_event
             missing = at.key if valueless else f"hook.{name}.command"
+            complete = hook.command and hook.command.value and any(hook.events)  # without this entry
+            twins = [s for s in hook.settings if s.value and (s.origin, s.key) == (at.origin, at.key)]
+            if complete and not twins:
+                fix = config_command(at, "--unset-all", at.key)
+            else:
+                fix = section_command(hook, "--remove-section", f"hook.{name}")
             self.add(
                 "config-hook-fatal", FAIL, f"{missing} has no value, so Git stops with an error instead of committing.",
-                source(at), [section_command(hook, "--remove-section", f"hook.{name}")],
+                source(at), [fix],
             )
             return []
         for event, setting in hook.events.items():
-            meant = next((e for e in EVENTS if e.replace("-", "") == re.sub(r"[-_ ]", "", event.lower())), None)
+            meant = next((e for e in self.events if e.replace("-", "") == re.sub(r"[-_ ]", "", event.lower())), None)
             if meant and event not in EVENTS:
                 fix = config_command(setting, "--replace-all", f"hook.{name}.event", meant, f"^{re.escape(event)}$")
                 self.add(
@@ -490,19 +523,24 @@ class Examiner:
             problem = f'is "{value}", which is not a folder. Git runs nothing from it and prints no error'
         else:
             problem = f'is "{value}", and that folder does not exist. Git skips it and prints no error'
-        waiting = {e for m in self.managers for e in m.events} | set(hook_files(self.shared_hooks))
+        files = hook_files(self.shared_hooks)
         for overridden in self.overridden_paths:
-            waiting |= set(hook_files(self.folder_of(overridden)))
+            files.update(hook_files(self.folder_of(overridden)))
         for sibling in self.sharing_siblings():
-            waiting |= set(sibling.files)
-        lost = [e for e in EVENTS if e in waiting and e not in self.tree.runs]
-        harmless = not lost and (self.tree.runs or setting.scope in ("global", "system"))
+            files.update(sibling.files)
+        waiting = {e for m in self.managers for e in m.events} | set(files)
+        lost = [e for e in self.events if e in waiting and e not in self.tree.runs]
         fixes = [self.fix_hooks_path(setting, value)]
+        if self.tree.bare and self.siblings and value and not value.startswith(("/", "~")):
+            # The setting is there for the worktrees, so it must stay.
+            if not lost:
+                return
+            fixes = [command("mkdir", "-p", self.hooks_dir) + " && " + command("ln", "-s", *(files[e] for e in lost), self.hooks_dir)]
         if self.managers and fixes[0] == config_command(setting, "--unset-all", "core.hooksPath"):
             names = " and ".join(m.name for m in self.managers)
             fixes.append(f"after that, run the doctor again to see whether {names} must be installed")
         self.add(
-            "hooks-path-broken", WARN if harmless else FAIL, f"core.hooksPath {problem}.", source(setting), fixes, lost,
+            "hooks-path-broken", FAIL if lost else WARN, f"core.hooksPath {problem}.", source(setting), fixes, lost,
         )
 
     def folder_of(self, setting: Setting) -> str:
@@ -563,7 +601,7 @@ class Examiner:
     def check_skipped_files(self) -> None:
         if self.broken:
             return
-        for event in EVENTS:
+        for event in self.events:
             path = os.path.join(self.hooks_dir, event)
             if os.path.islink(path) and not os.path.exists(path):
                 target = os.path.normpath(os.path.join(self.hooks_dir, os.readlink(path)))
@@ -571,21 +609,22 @@ class Examiner:
                     "hook-link-broken", FAIL, f"The {event} hook is a link to {target}, which does not exist. Git skips it.",
                     path, [f"restore {shlex.quote(target)}, or delete the link: {command('rm', path)}"], [event],
                 )
-            if not os.path.isfile(path) or os.access(path, os.X_OK):
+            if not os.path.isfile(path) or os.access(path, os.X_OK) or is_empty_husky_shim(path):
                 continue
             fix = command("chmod", "+x", path)
-            if is_inside(path, self.top):
+            if is_inside(path, self.top) and not self.tree.bare:
                 name = os.path.relpath(path, self.top)
                 if git(self.top, "ls-files", "--stage", "--", name).startswith("100644"):
-                    fix += " && " + command("git", "-C", self.top, "update-index", "--chmod=+x", name)
+                    fix += " && " + command("git", "-C", self.top, "update-index", "--chmod=+x", "--", name)
             self.add(
                 "hook-not-executable", FAIL, f"The {event} hook is not executable, so Git skips it.", path, [fix], [event]
             )
 
     def check_worktree_git_dir(self) -> None:
-        if self.git_dir == self.common_dir:
+        private = os.path.join(self.git_dir, "hooks")
+        if self.git_dir == self.common_dir or os.path.realpath(private) == os.path.realpath(self.hooks_dir):
             return
-        for event, path in hook_files(os.path.join(self.git_dir, "hooks")).items():
+        for event, path in hook_files(private).items():
             target = os.path.join(self.hooks_dir, event)
             if os.path.lexists(target):
                 fix = f"compare it with {shlex.quote(target)}, which Git uses, then delete one"
@@ -606,7 +645,7 @@ class Examiner:
             hidden.setdefault(self.folder_of(setting), setting.scope)
         hidden.pop(self.hooks_dir, None)
         for folder, owner in hidden.items():
-            for event, path in hook_files(folder).items():
+            for event, path in self.hook_files(folder).items():
                 self.add_shadowed(event, path, owner)
 
     def add_shadowed(self, event: str, path: str, owner: str) -> None:
@@ -821,7 +860,7 @@ def audit(path: str, version: tuple[int, int]) -> Repo:
             return None
 
     def examine(examiner: Examiner) -> None:
-        examiner.siblings = [x for x in examiners if x is not examiner]
+        examiner.siblings = [x for x in examiners if x is not examiner and not x.tree.bare]
         try:
             examiner.run()
         except GitError as error:
@@ -882,8 +921,7 @@ def doctor(paths: list[str], depth: int, as_json: bool) -> int:
             errors.append(f"{path}: no git repository here or up to {depth} folders below")
         for folder in found:
             try:
-                common = git(folder, "rev-parse", "--git-common-dir").rstrip("\n")
-                common = os.path.realpath(os.path.join(folder, common))
+                common = os.path.realpath(os.path.join(folder, rev_parse(folder, ("--git-common-dir",))[0]))
                 if common not in repos:
                     repos[common] = audit(folder, version)
             except GitError as error:
@@ -911,6 +949,13 @@ def doctor(paths: list[str], depth: int, as_json: bool) -> int:
     return status
 
 
+def folders_deep(text: str) -> int:
+    number = int(text)
+    if number < 0:
+        raise argparse.ArgumentTypeError("must not be negative")
+    return number
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(prog="wthooks", description="Find git worktrees whose hooks silently do not run.")
     parser.add_argument("--version", action="version", version=f"wthooks {__version__}")
@@ -921,12 +966,20 @@ def main(argv: list[str] | None = None) -> int:
         epilog="Exit status: 0 no failures, 1 a worktree failed, 2 something could not be checked.",
     )
     sub.add_argument("paths", nargs="*", default=["."], help="a repository, or a folder that holds some (default: .)")
-    sub.add_argument("--depth", type=int, default=3, help="how many folders deep to look for repositories (default: 3)")
+    sub.add_argument("--depth", type=folders_deep, default=3, help="how many folders deep to look for repositories (default: 3)")
     sub.add_argument("--json", action="store_true", help="print the report as JSON")
     args = parser.parse_args(argv)
-    sys.stdout.reconfigure(errors="backslashreplace")  # a path need not be valid UTF-8
+    if hasattr(sys.stdout, "reconfigure"):
+        sys.stdout.reconfigure(errors="backslashreplace")  # a path need not be valid UTF-8
     try:
-        return doctor(args.paths, args.depth, args.json)
+        status = doctor(args.paths, args.depth, args.json)
+        sys.stdout.flush()
+        return status
+    except KeyboardInterrupt:
+        return 130
+    except BrokenPipeError:  # the reader, such as `head`, has seen enough
+        os.dup2(os.open(os.devnull, os.O_WRONLY), sys.stdout.fileno())  # Python flushes again at exit
+        return 141
     except (GitError, FileNotFoundError) as error:
         print(f"wthooks: {error}", file=sys.stderr)
         return 2

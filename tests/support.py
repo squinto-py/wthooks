@@ -148,6 +148,14 @@ class RepoCase(unittest.TestCase):
         leak.unlink()
         return done.returncode != 0
 
+    def push_is_blocked(self, bare):
+        """The ground truth for a bare repository: push to it."""
+        done = subprocess.run(
+            ["git", "-C", str(self.repo), "push", "-q", str(bare), f"HEAD:refs/heads/push-{next(self.count)}"],
+            env=self.env, capture_output=True, text=True,
+        )
+        return done.returncode != 0
+
     def run_doctor(self, *args, cwd=None, **env):
         return subprocess.run(
             [sys.executable, str(ROOT / "wthooks.py"), "doctor", *map(str, args)],
@@ -177,7 +185,7 @@ class RepoCase(unittest.TestCase):
         The fix must not change what happens in any other worktree, or in the bystanders.
         """
         self.assertFalse(self.commit_is_blocked(tree), "the fixture is not broken")
-        others = [t["path"] for r in self.doctor()["repos"] for t in r["worktrees"] if t["path"] != str(tree)]
+        others = [t["path"] for r in self.doctor()["repos"] for t in r["worktrees"] if t["path"] != str(tree) and t["branch"] != "(bare)"]
         others += map(str, bystanders)
         before = {o: self.commit_is_blocked(o) for o in others}
         for fix in finding["fix"]:
